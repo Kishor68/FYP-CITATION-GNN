@@ -37,6 +37,38 @@ def _split_into_sentences(text: str) -> List[str]:
             
     return parts
 
+def extract_all_authors_from_ref(raw_text: str) -> List[str]:
+    """
+    Extracts all author and co-author names from a raw reference string.
+    e.g. '[1] Justin Gilmer, Samuel S. Schoenholz, Patrick Riley, Oriol Vinyals. 2017.'
+    -> ['Justin Gilmer', 'Samuel S. Schoenholz', 'Patrick Riley', 'Oriol Vinyals']
+    """
+    cleaned = clean_reference_text(raw_text)
+    cleaned_no_label = re.sub(r'^\s*(\[\d+\]|\(\d+\)|\d+\.|C\d+)\s*', '', cleaned)
+    
+    # Isolate author text segment before 4-digit year or quoted title
+    clean_txt = re.split(r'\b(19\d\d|20[0-2]\d)\b', cleaned_no_label)[0]
+    clean_txt = re.split(r'["“‘]', clean_txt)[0]
+    
+    parts = re.split(r',|\band\b|\&|;| et al', clean_txt, flags=re.IGNORECASE)
+    authors = []
+    seen = set()
+    
+    for p in parts:
+        p_clean = re.sub(r'^\s*[\.\:\,]+|\s*[\.\:\,]+$', '', p).strip()
+        if (
+            p_clean
+            and 2 <= len(p_clean) <= 45
+            and not re.search(r'\b(arxiv|doi|vol|pp|journal|press|proceedings|https?|page|no|edition)\b', p_clean, re.I)
+            and re.search(r'[a-zA-Z]', p_clean)
+        ):
+            norm_key = p_clean.lower()
+            if norm_key not in seen:
+                seen.add(norm_key)
+                authors.append(p_clean)
+                
+    return authors
+
 def parse_reference_fields(raw_text: str) -> Dict[str, Any]:
     """
     Parses a raw reference string into candidate fields:
@@ -118,9 +150,9 @@ def parse_reference_fields(raw_text: str) -> Dict[str, Any]:
     if not title or len(title) < 5:
         title = cleaned_no_label
 
-    # Lead author extraction
-    author_match = re.search(r'^([A-Z][a-zA-Z\-]+)', cleaned_no_label)
-    lead_author = author_match.group(1) if author_match else None
+    # Author extraction (Lead author + All authors/co-authors)
+    all_authors = extract_all_authors_from_ref(raw_text)
+    lead_author = all_authors[0] if all_authors else None
     
     parts_all = _split_into_sentences(cleaned_no_label)
     venue = parts_all[-1] if len(parts_all) > 2 else None
@@ -130,6 +162,7 @@ def parse_reference_fields(raw_text: str) -> Dict[str, Any]:
         "clean_text": cleaned_no_label,
         "title": title,
         "lead_author": lead_author,
+        "all_authors": all_authors,
         "year": year,
         "venue": venue,
     }
