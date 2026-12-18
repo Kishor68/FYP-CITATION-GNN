@@ -6,7 +6,7 @@ OWNER: Person 2 (Semantic Module Lead)
 """
 
 import numpy as np
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Tuple
 
 try:
     import torch
@@ -53,6 +53,36 @@ def compute_weak_citation_score(similarity: float) -> float:
     z = (GENUINE_MEAN - float(similarity)) / sig
     return float(expit(z))
 
+def compute_embedding_mc_dropout(
+    citing_emb: np.ndarray,
+    cited_embs: np.ndarray,
+    n_passes: int = 20,
+    dropout_p: float = 0.1,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Estimates weak citation score uncertainty via stochastic MC Dropout
+    perturbations on the 768-D SPECTER2 [CLS] embeddings.
+    Returns (mc_mean_array, mc_std_array) of shape (len(cited_embs),).
+    """
+    if len(cited_embs) == 0 or not HAS_TORCH_SPECTER:
+        return np.zeros(len(cited_embs)), np.zeros(len(cited_embs))
+
+    c_t = torch.tensor(citing_emb, dtype=torch.float32)
+    d_t = torch.tensor(cited_embs, dtype=torch.float32)
+    sig = max(GENUINE_STD, 1e-6)
+    wcs_samples = []
+    for _ in range(n_passes):
+        c_drop = torch.nn.functional.dropout(c_t, p=dropout_p, training=True)
+        d_drop = torch.nn.functional.dropout(d_t, p=dropout_p, training=True)
+        c_norm = torch.nn.functional.normalize(c_drop, p=2, dim=-1)
+        d_norm = torch.nn.functional.normalize(d_drop, p=2, dim=-1)
+        sim_pass = torch.matmul(c_norm, d_norm.T).squeeze(0).cpu().numpy()
+        z_pass = (GENUINE_MEAN - sim_pass) / sig
+        wcs_samples.append(expit(z_pass))
+    arr = np.stack(wcs_samples, axis=0)
+    stds = arr.std(axis=0, ddof=1) if n_passes > 1 else np.zeros(len(cited_embs))
+    return arr.mean(axis=0), stds
+
 def analyze_semantic_suspicion(paper_data: Dict[str, Any], citation_records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Person 2's SPECTER2 Semantic Inference:
@@ -95,6 +125,7 @@ def analyze_semantic_suspicion(paper_data: Dict[str, Any], citation_records: Lis
         cited_embs = embeddings[1:]
 
         sims = cosine_similarity(citing_emb, cited_embs)[0]
+        mc_means, mc_stds = compute_embedding_mc_dropout(citing_emb, cited_embs)
 
         for m_i, orig_idx in enumerate(matched_indices):
             sim = float(sims[m_i])
@@ -117,6 +148,8 @@ def analyze_semantic_suspicion(paper_data: Dict[str, Any], citation_records: Lis
                 "weak_citation_score": weak_citation_score,
                 "semantic_alignment_score": 0.0,
                 "semantic_similarity": round(sim, 4),
+                "semantic_mc_mean": round(float(mc_means[m_i]), 4),
+                "semantic_mc_std": round(float(mc_stds[m_i]), 4),
                 "reason": reason,
                 "semantic_evidence": evidence,
             }
@@ -136,6 +169,8 @@ def analyze_semantic_suspicion(paper_data: Dict[str, Any], citation_records: Lis
                 "weak_citation_score": None,
                 "semantic_alignment_score": 0.0,
                 "semantic_similarity": None,
+                "semantic_mc_mean": None,
+                "semantic_mc_std": None,
                 "reason": "Unmatched reference entry: OpenAlex paper metadata unavailable. SPECTER2 Semantic Score: N/A.",
                 "semantic_evidence": ["Unmatched Reference Entry", "OpenAlex Metadata Unavailable"],
             })

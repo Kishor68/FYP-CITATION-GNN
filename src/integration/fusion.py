@@ -1,5 +1,7 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from src.config import DEFAULT_ALPHA, DEFAULT_BETA, get_classification_label
+from src.phase2.normalizer import PercentileScoreNormalizer, get_fitted_normalizer
+
 
 def calculate_fused_risk(
     graph_score: float,
@@ -20,29 +22,33 @@ def calculate_fused_risk(
         return round(s_val, 3)
     if s_val <= 0.0:
         return round(graph_score, 3)
-        
+
     total_w = alpha + beta
     if total_w <= 0:
         a_norm, b_norm = 0.5, 0.5
     else:
         a_norm, b_norm = alpha / total_w, beta / total_w
-        
+
     fused = (a_norm * graph_score) + (b_norm * s_val)
     return round(fused, 3)
+
 
 def fuse_citation_evidence(
     retrieval_record: Dict[str, Any],
     graph_record: Dict[str, Any],
     semantic_record: Dict[str, Any],
     alpha: float = DEFAULT_ALPHA,
-    beta: float = DEFAULT_BETA
+    beta: float = DEFAULT_BETA,
+    normalizer: Optional[PercentileScoreNormalizer] = None,
+    confidence_info: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Joins retrieval, graph, and semantic records by citation_id and computes final fused record.
-    Unintegrated modules (e.g. Graph GNN) default to 0.0.
+    Joins retrieval, graph, and semantic records by citation_id, applies Phase 2
+    Module 1 percentile normalization and confidence metadata when available,
+    and computes the final fused record.
     """
     cid = retrieval_record["citation_id"]
-    
+
     # Graph Sub-scores (None if unmatched)
     raw_ag = graph_record.get("author_group_score")
     author_group_score = float(raw_ag) if isinstance(raw_ag, (float, int)) else None
@@ -63,7 +69,24 @@ def fuse_citation_evidence(
 
     risk_score = calculate_fused_risk(g_score, s_score, alpha, beta)
     classification = get_classification_label(risk_score)
-    
+
+    # Phase 2 Module 1: Percentile-based ECDF score normalization (using pre-fitted normalizer)
+    active_normalizer = normalizer if normalizer is not None else get_fitted_normalizer()
+    if active_normalizer is not None and active_normalizer.is_fitted:
+        normalized_scores = active_normalizer.transform_record({
+            "S_AG": author_group_score,
+            "S_CC": citation_circle_score,
+            "S_AMP": amplification_score,
+            "S_WC": weak_citation_score if weak_citation_score is not None else s_score,
+        })
+    else:
+        normalized_scores = {
+            "S_AG_norm": None,
+            "S_CC_norm": None,
+            "S_AMP_norm": None,
+            "S_WC_norm": None,
+        }
+
     # Combine evidence list
     raw_g_ev = graph_record.get("graph_evidence", [])
     if isinstance(raw_g_ev, dict):
@@ -83,10 +106,10 @@ def fuse_citation_evidence(
         s_ev = []
 
     combined_evidence = list(dict.fromkeys(g_ev + s_ev))  # unique preserving order
-    
+
     explanation = semantic_record.get("reason", "Analysis completed.")
-    
-    return {
+
+    record = {
         "citation_id": cid,
         "raw_text": retrieval_record.get("raw_text", ""),
         "citation_context": retrieval_record.get("citation_context", ""),
@@ -105,8 +128,16 @@ def fuse_citation_evidence(
         "weak_citation_score": weak_citation_score,
         "semantic_alignment_score": semantic_alignment_score,
         "semantic_similarity": semantic_record.get("semantic_similarity", 0.0),
+        "normalized_scores": normalized_scores,
         "integrity_risk_score": risk_score,
         "classification": classification,
         "explanation": explanation,
         "evidence": combined_evidence,
     }
+
+    if confidence_info is not None:
+        record["overall_confidence"] = confidence_info.get("overall_confidence")
+        record["confidence_level"] = confidence_info.get("confidence_level")
+        record["confidence"] = confidence_info
+
+    return record

@@ -27,6 +27,9 @@ import src.retrieval.paper_lookup
 import src.retrieval.extract_references
 import src.models.graph_module
 import src.models.semantic_module
+import src.phase2.normalizer
+import src.phase2.ensemble
+import src.phase2.confidence
 import src.integration.fusion
 import src.integration.pipeline
 
@@ -38,6 +41,9 @@ importlib.reload(src.retrieval.paper_lookup)
 importlib.reload(src.retrieval.extract_references)
 importlib.reload(src.models.graph_module)
 importlib.reload(src.models.semantic_module)
+importlib.reload(src.phase2.normalizer)
+importlib.reload(src.phase2.ensemble)
+importlib.reload(src.phase2.confidence)
 importlib.reload(src.integration.fusion)
 importlib.reload(src.integration.pipeline)
 
@@ -50,6 +56,7 @@ from src.config import (
     THRESHOLD_MANUAL_MAX,
     THRESHOLD_SUSPICIOUS_MIN,
     OPENALEX_CONTACT_EMAIL,
+    PHASE2_OUTPUT_DIR,
 )
 
 # Set Streamlit Page Configuration
@@ -638,27 +645,34 @@ elif page == "Analysis Overview & Results":
             st.button("View Paper Profile", use_container_width=True, on_click=navigate_to, args=("Paper Profile",))
         
         # Metric Cards Row (Fusion risk score displayed as NC)
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3, c4, c5 = st.columns(5)
         c1.metric("Total Extracted Citations", metrics["total_citations"])
         c2.metric("OpenAlex Matched", metrics["matched_citations"])
         c3.metric("Average Semantic Score", f"{metrics.get('avg_semantic_score', 0.0):.2f}")
-        c4.metric("Average Risk Score", "NC")
+        avg_conf_val = metrics.get("avg_confidence")
+        c4.metric("Average Confidence", f"{avg_conf_val:.2f}" if isinstance(avg_conf_val, (float, int)) else "N/A")
+        c5.metric("Average Risk Score", "NC")
         
         st.divider()
         
-        # Filters and Sorting
+        # Filters, Sorting, and Phase 2 Score View Mode
         st.subheader("Citation Evidence Table")
         
-        f_col1, f_col2 = st.columns(2)
+        f_col1, f_col2, f_col3 = st.columns(3)
         with f_col1:
             filter_status = st.selectbox(
                 "Filter Citations",
-                ["All Citations", "Unmatched Only"]
+                ["All Citations", "Unmatched Only", "Low Confidence (< 0.50)"]
             )
         with f_col2:
             sort_by = st.selectbox(
                 "Sort Citations By",
-                ["Fused Risk Score (High -> Low)", "Semantic Score (High -> Low)", "OpenAlex Match Confidence"]
+                ["Fused Risk Score (High -> Low)", "Semantic Score (High -> Low)", "Confidence (Low -> High)", "OpenAlex Match Confidence"]
+            )
+        with f_col3:
+            score_mode = st.selectbox(
+                "Score Display Mode",
+                ["Raw & Normalized (ECDF)", "Normalized Only (ECDF)", "Raw Phase 1 Only"]
             )
             
         citations = res["citations"]
@@ -667,33 +681,47 @@ elif page == "Analysis Overview & Results":
         filtered = citations
         if filter_status == "Unmatched Only":
             filtered = [c for c in filtered if c["match_status"] == "unmatched"]
+        elif filter_status == "Low Confidence (< 0.50)":
+            filtered = [c for c in filtered if isinstance(c.get("overall_confidence"), (float, int)) and c["overall_confidence"] < 0.50]
             
         # Apply Sorting
         if sort_by == "Fused Risk Score (High -> Low)":
             filtered = sorted(filtered, key=lambda x: x["integrity_risk_score"], reverse=True)
         elif sort_by == "Semantic Score (High -> Low)":
             filtered = sorted(filtered, key=lambda x: (x.get("semantic_score") is not None, x.get("semantic_score") if x.get("semantic_score") is not None else -1.0), reverse=True)
+        elif sort_by == "Confidence (Low -> High)":
+            filtered = sorted(filtered, key=lambda x: x.get("overall_confidence") if isinstance(x.get("overall_confidence"), (float, int)) else 1.0)
         elif sort_by == "OpenAlex Match Confidence":
             filtered = sorted(filtered, key=lambda x: x["match_score"], reverse=True)
 
-        # Build Table Dataframe (Weak Citation Score & Graph Score removed per request; Fused Risk hidden as "NC")
+        def fmt_score(raw_v, norm_v):
+            if not isinstance(raw_v, (float, int)):
+                return "N/A"
+            if score_mode == "Normalized Only (ECDF)":
+                return f"{norm_v:.4f}" if isinstance(norm_v, (float, int)) else "N/A"
+            if score_mode == "Raw Phase 1 Only":
+                return f"{raw_v:.4f}"
+            if isinstance(norm_v, (float, int)):
+                return f"{raw_v:.4f} (norm: {norm_v:.3f})"
+            return f"{raw_v:.4f}"
+
+        # Build Table Dataframe
         table_rows = []
         for c in filtered:
-            sem_val = c.get("semantic_score")
-            sem_display = f"{sem_val:.4f}" if isinstance(sem_val, (float, int)) else "N/A"
+            norm = c.get("normalized_scores") or {}
+            sem_display = fmt_score(c.get("semantic_score"), norm.get("S_WC_norm"))
+            ag_display = fmt_score(c.get("author_group_score"), norm.get("S_AG_norm"))
+            cc_display = fmt_score(c.get("citation_circle_score"), norm.get("S_CC_norm"))
+            amp_display = fmt_score(c.get("amplification_score"), norm.get("S_AMP_norm"))
 
-            ag_val = c.get("author_group_score")
-            ag_display = f"{ag_val:.4f}" if isinstance(ag_val, (float, int)) else "N/A"
-
-            cc_val = c.get("citation_circle_score")
-            cc_display = f"{cc_val:.4f}" if isinstance(cc_val, (float, int)) else "N/A"
-
-            amp_val = c.get("amplification_score")
-            amp_display = f"{amp_val:.4f}" if isinstance(amp_val, (float, int)) else "N/A"
+            ov_conf = c.get("overall_confidence")
+            conf_lvl = str(c.get("confidence_level") or "").upper()
+            conf_display = f"{ov_conf:.3f} ({conf_lvl})" if isinstance(ov_conf, (float, int)) else "N/A"
 
             table_rows.append({
                 "Citation ID": c["citation_id"],
                 "Fused Risk": "NC",
+                "Confidence": conf_display,
                 "Semantic Score": sem_display,
                 "Author Group Score": ag_display,
                 "Citation Circle Score": cc_display,
@@ -750,6 +778,20 @@ elif page == "Analysis Overview & Results":
         
         if st.button("Open Detailed Citation Evidence", on_click=navigate_to, args=("Citation Evidence Detail",)):
             st.session_state.selected_citation_id = selected_cid
+
+        with st.expander("Phase 2 Module 1: Reference Score Distributions & ECDF Normalization"):
+            stats_csv = PHASE2_OUTPUT_DIR / "phase1_distribution_stats.csv"
+            hist_img = PHASE2_OUTPUT_DIR / "phase1_score_histograms.png"
+            comp_img = PHASE2_OUTPUT_DIR / "phase1_vs_normalized_histograms.png"
+            if stats_csv.exists():
+                st.markdown("**Phase 1 Reference Distribution Statistics (`data/phase1_scores.csv`):**")
+                st.dataframe(pd.read_csv(stats_csv), use_container_width=True)
+            if hist_img.exists():
+                st.image(str(hist_img), caption="Task 1.1: Raw Phase 1 Score Histograms", use_container_width=True)
+            if comp_img.exists():
+                st.image(str(comp_img), caption="Task 1.2: Raw vs. Percentile-Normalized (ECDF) Distributions", use_container_width=True)
+            if not stats_csv.exists() and not hist_img.exists():
+                st.info("Run `python -m src.phase2.score_analysis` to generate Phase 1 distribution stats and histograms.")
             
         # Traversal Bar
         render_traversal_bar("Analysis Overview & Results")
@@ -791,42 +833,78 @@ elif page == "Citation Evidence Detail":
             st.subheader("Partitioned Model Sub-Score Breakdown")
             
             sub_col_g, sub_col_s = st.columns(2)
+            norm = record.get("normalized_scores") or {}
+            conf_obj = record.get("confidence") or {}
+            sig_confs = conf_obj.get("score_confidences") or {}
+
             with sub_col_g:
                 st.markdown("### **Graph Neural Network Sub-Scores**")
-                st.caption("*(Active R-GCN & CitationMLP Graph Module)*")
+                st.caption("*(Active R-GCN & CitationMLP Graph Module + Phase 2 ECDF)*")
                 ag_val = record.get("author_group_score")
                 cc_val = record.get("citation_circle_score")
                 amp_val = record.get("amplification_score")
                 
                 if isinstance(ag_val, (float, int)):
-                    st.markdown(f"**Author Group Score**: `{ag_val:.2f}` (Co-authorship & institutional cluster suspicion)")
+                    ag_n = norm.get("S_AG_norm")
+                    ag_c = sig_confs.get("S_AG")
+                    extra = f" | Norm: `{ag_n:.3f}`" if isinstance(ag_n, (float, int)) else ""
+                    extra += f" | Conf: `{ag_c:.2f}`" if isinstance(ag_c, (float, int)) else ""
+                    st.markdown(f"**Author Group Score**: `{ag_val:.4f}`{extra} (Co-authorship & cluster suspicion)")
                     st.progress(min(1.0, float(ag_val)))
                 else:
                     st.markdown("**Author Group Score**: `N/A` *(OpenAlex metadata unavailable for unmatched citation)*")
 
                 if isinstance(cc_val, (float, int)):
-                    st.markdown(f"**Citation Circle Score**: `{cc_val:.2f}` (Reciprocal citation ring / loop suspicion)")
+                    cc_n = norm.get("S_CC_norm")
+                    cc_c = sig_confs.get("S_CC")
+                    extra = f" | Norm: `{cc_n:.3f}`" if isinstance(cc_n, (float, int)) else ""
+                    extra += f" | Conf: `{cc_c:.2f}`" if isinstance(cc_c, (float, int)) else ""
+                    st.markdown(f"**Citation Circle Score**: `{cc_val:.4f}`{extra} (Reciprocal citation ring / loop suspicion)")
                     st.progress(min(1.0, float(cc_val)))
                 else:
                     st.markdown("**Citation Circle Score**: `N/A` *(OpenAlex metadata unavailable for unmatched citation)*")
 
                 if isinstance(amp_val, (float, int)):
-                    st.markdown(f"**Amplification Score**: `{amp_val:.2f}` (Disproportionate citation volume inflation)")
+                    amp_n = norm.get("S_AMP_norm")
+                    amp_c = sig_confs.get("S_AMP")
+                    extra = f" | Norm: `{amp_n:.3f}`" if isinstance(amp_n, (float, int)) else ""
+                    extra += f" | Conf: `{amp_c:.2f}`" if isinstance(amp_c, (float, int)) else ""
+                    st.markdown(f"**Amplification Score**: `{amp_val:.4f}`{extra} (Disproportionate citation volume inflation)")
                     st.progress(min(1.0, float(amp_val)))
                 else:
                     st.markdown("**Amplification Score**: `N/A` *(OpenAlex metadata unavailable for unmatched citation)*")
 
             with sub_col_s:
                 st.markdown("### **Semantic Alignment Sub-Scores**")
-                st.caption("*(SPECTER2 Active Backend)*")
+                st.caption("*(SPECTER2 Active Backend + Phase 2 ECDF)*")
                 sem_val = record.get("semantic_score")
                 sim_val = record.get("semantic_similarity")
                 
                 if isinstance(sem_val, (float, int)):
-                    st.markdown(f"**Semantic Score**: `{sem_val:.2f}` (Calibrated SPECTER2 topic suspicion)")
+                    wc_n = norm.get("S_WC_norm")
+                    wc_c = sig_confs.get("S_WC")
+                    extra = f" | Norm: `{wc_n:.3f}`" if isinstance(wc_n, (float, int)) else ""
+                    extra += f" | Conf: `{wc_c:.2f}`" if isinstance(wc_c, (float, int)) else ""
+                    st.markdown(f"**Semantic / Weak Citation Score**: `{sem_val:.4f}`{extra} (Calibrated SPECTER2 topic suspicion)")
                     st.progress(min(1.0, float(sem_val)))
                 else:
                     st.markdown("**Semantic Score**: `N/A` *(OpenAlex metadata unavailable for unmatched citation)*")
+
+            if conf_obj:
+                st.divider()
+                st.subheader("Phase 2 Module 1: Confidence & Uncertainty Breakdown")
+                comps = conf_obj.get("components") or {}
+                m1, m2, m3, m4, m5 = st.columns(5)
+                m1.metric("Overall Confidence", f"{conf_obj.get('overall_confidence', 0.0):.2f} ({str(conf_obj.get('confidence_level', '')).upper()})")
+                m2.metric("Deep Ensemble Certainty", f"{comps.get('deep_ensemble_confidence', 0.0):.2f}")
+                m3.metric("MC Dropout Certainty", f"{comps.get('mc_dropout_confidence', 0.0):.2f}")
+                m4.metric("Ref Match Confidence", f"{comps.get('reference_match_confidence', 0.0):.2f}")
+                m5.metric("Data Completeness", f"{comps.get('data_completeness', 0.0):.2f}")
+                missing_f = conf_obj.get("missing_fields") or []
+                if missing_f:
+                    st.warning(f"Missing Evidence Fields: {', '.join(missing_f)}")
+                for r_txt in conf_obj.get("confidence_reasons", []):
+                    st.markdown(f"- {r_txt}")
             
             st.divider()
             

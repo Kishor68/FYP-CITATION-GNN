@@ -242,8 +242,10 @@ class GraphManager:
         hidden_dim = 32
 
         # Paper 5 initial features: [in_degree, out_degree, author_count, has_venue, has_field]
-        self.paper_projection = nn.Linear(5, hidden_dim).to(self.device)
-        nn.init.xavier_uniform_(self.paper_projection.weight)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(42)
+            self.paper_projection = nn.Linear(5, hidden_dim).to(self.device)
+            nn.init.xavier_uniform_(self.paper_projection.weight)
 
         if self.papers_df is not None and paper_feat_path.exists():
             try:

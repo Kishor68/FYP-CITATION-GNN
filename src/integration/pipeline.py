@@ -15,6 +15,8 @@ from src.retrieval.matching import ReferenceMatcher
 from src.models.graph_module import analyze_graph_suspicion
 from src.models.semantic_module import analyze_semantic_suspicion
 from src.integration.fusion import fuse_citation_evidence
+from src.phase2.normalizer import get_fitted_normalizer
+from src.phase2.confidence import ConfidenceEstimator
 from src.utils.json_helpers import save_json
 from src.config import (
     PROCESSED_DIR,
@@ -24,6 +26,7 @@ from src.config import (
     DEFAULT_BETA,
 )
 
+
 class AnalysisPipeline:
     """Coordinates end-to-end processing pipeline from PDF upload to dashboard results."""
 
@@ -31,6 +34,8 @@ class AnalysisPipeline:
         self.alpha = alpha
         self.beta = beta
         self.matcher = ReferenceMatcher()
+        self.normalizer = get_fitted_normalizer()
+        self.confidence_estimator = ConfidenceEstimator()
 
     def run_pipeline(
         self,
@@ -42,9 +47,9 @@ class AnalysisPipeline:
         Executes full analysis pipeline:
         Stage 1: Ingestion & Bibliography extraction
         Stage 2: OpenAlex matching cascade
-        Stage 3: Graph model analysis (Person 1)
-        Stage 4: Semantic model analysis (Person 2)
-        Stage 5: Fusion calculation & final JSON persistence
+        Stage 3: Graph model analysis (Phase 1 - Person 1)
+        Stage 4: Semantic model analysis (Phase 1 - Person 2)
+        Stage 5: Phase 2 Module 1 (Normalization & Confidence) + Fusion persistence
         """
         def update_progress(msg: str, percent: int):
             if progress_callback:
@@ -53,7 +58,7 @@ class AnalysisPipeline:
         # STAGE 1: PDF Ingestion & Bibliography extraction
         update_progress("Extracting bibliography and text from PDF...", 10)
         paper_data = process_pdf_document(pdf_source, run_id=run_id)
-        
+
         # Save processed paper representation
         save_json(paper_data, PROCESSED_DIR / f"{run_id}_paper.json")
         update_progress(f"Extracted {paper_data['total_references_found']} references.", 25)
@@ -67,7 +72,7 @@ class AnalysisPipeline:
             ctx = citation["citation_context"]
             match_res = self.matcher.match_reference(cid, raw_txt, ctx)
             matched_records.append(match_res)
-            
+
         # Save matched records
         save_json(matched_records, MATCHES_DIR / f"{run_id}_matches.json")
         update_progress("OpenAlex reference resolution complete.", 60)
@@ -78,27 +83,47 @@ class AnalysisPipeline:
         graph_map = {g["citation_id"]: g for g in graph_outputs}
 
         # STAGE 4: Semantic Model Analysis (Person 2)
-        update_progress("Running Semantic alignment & LLM explanation analysis...", 85)
+        update_progress("Running Semantic alignment & SPECTER2 analysis...", 85)
         semantic_outputs = analyze_semantic_suspicion(paper_data, matched_records)
         semantic_map = {s["citation_id"]: s for s in semantic_outputs}
 
-        # STAGE 5: Fusion & Output Persistence
-        update_progress("Fusing evidence & computing integrity risk scores...", 95)
+        # STAGE 5: Phase 2 Module 1 (Normalization & Confidence) + Fusion Persistence
+        update_progress("Normalizing scores, estimating confidence, & fusing evidence...", 95)
+        if self.normalizer is None:
+            self.normalizer = get_fitted_normalizer()
+
         final_citations = []
         for m_rec in matched_records:
             cid = m_rec["citation_id"]
             g_rec = graph_map.get(cid, {})
             s_rec = semantic_map.get(cid, {})
-            fused_rec = fuse_citation_evidence(m_rec, g_rec, s_rec, self.alpha, self.beta)
+            conf_info = self.confidence_estimator.estimate_citation_confidence(
+                paper_data=paper_data,
+                citation_record=m_rec,
+                graph_record=g_rec,
+                semantic_record=s_rec,
+            )
+            fused_rec = fuse_citation_evidence(
+                m_rec,
+                g_rec,
+                s_rec,
+                self.alpha,
+                self.beta,
+                normalizer=self.normalizer,
+                confidence_info=conf_info,
+            )
             final_citations.append(fused_rec)
 
         # Aggregate summary metrics
         total_count = len(final_citations)
         matched_count = sum(1 for c in final_citations if c["match_status"] == "matched")
         avg_risk = round(sum(c["integrity_risk_score"] for c in final_citations) / total_count, 3) if total_count > 0 else 0.0
-        
+
         valid_semantics = [c["semantic_score"] for c in final_citations if isinstance(c.get("semantic_score"), (float, int))]
         avg_semantic = round(sum(valid_semantics) / len(valid_semantics), 3) if valid_semantics else 0.0
+
+        valid_confs = [c["overall_confidence"] for c in final_citations if isinstance(c.get("overall_confidence"), (float, int))]
+        avg_confidence = round(sum(valid_confs) / len(valid_confs), 3) if valid_confs else 0.0
 
         # Print terminal logging for backend verification
         print("\n" + "=" * 80)
@@ -118,6 +143,12 @@ class AnalysisPipeline:
             g_str = f"{c['graph_score']:.4f}" if isinstance(c.get("graph_score"), (float, int)) else "N/A"
             risk_str = f"{c['integrity_risk_score']:.4f}" if isinstance(c.get("integrity_risk_score"), (float, int)) else "0.0000"
             match_score_str = f"{c['match_score']:.2f}" if isinstance(c.get("match_score"), (float, int)) else "0.00"
+            conf_str = f"{c['overall_confidence']:.4f} ({c.get('confidence_level', 'N/A')})" if isinstance(c.get("overall_confidence"), (float, int)) else "N/A"
+            norm = c.get("normalized_scores", {})
+            norm_str = ", ".join(
+                f"{k}={norm[k]:.3f}" if isinstance(norm.get(k), (float, int)) else f"{k}=N/A"
+                for k in ("S_AG_norm", "S_CC_norm", "S_AMP_norm", "S_WC_norm")
+            )
 
             print(f"[+] Citation ID: {c['citation_id']}")
             print(f"   Matched Title         : {c['matched_title'] or 'Unmatched'}")
@@ -128,13 +159,16 @@ class AnalysisPipeline:
             print(f"   Citation Circle Score : {cc_str}  (Person 1 GNN)")
             print(f"   Amplification Score   : {amp_str}  (Person 1 GNN)")
             print(f"   Graph Score           : {g_str}  (Person 1 GNN)")
+            print(f"   Normalized (ECDF)     : {norm_str}")
+            print(f"   Overall Confidence    : {conf_str}")
             print(f"   -> Fused Risk Score   : {risk_str}")
             print("-" * 80)
 
-        print(f"SUMMARY METRICS:")
+        print("SUMMARY METRICS:")
         print(f"  Total Extracted Citations : {total_count}")
         print(f"  OpenAlex Matched Count    : {matched_count}")
         print(f"  Average Semantic Score    : {avg_semantic:.4f}")
+        print(f"  Average Confidence        : {avg_confidence:.4f}")
         print(f"  Average Fused Risk Score  : {avg_risk:.4f}")
         print("=" * 80 + "\n")
 
@@ -148,6 +182,7 @@ class AnalysisPipeline:
                 "matched_citations": matched_count,
                 "avg_risk_score": avg_risk,
                 "avg_semantic_score": avg_semantic,
+                "avg_confidence": avg_confidence,
             },
             "fusion_weights": {"alpha": self.alpha, "beta": self.beta},
             "citations": final_citations,
@@ -156,5 +191,5 @@ class AnalysisPipeline:
         # Save final application result
         save_json(pipeline_result, FINAL_OUTPUT_DIR / f"{run_id}_final.json")
         update_progress("Analysis complete!", 100)
-        
+
         return pipeline_result

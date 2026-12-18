@@ -15,6 +15,23 @@ OUTPUTS_DIR = BASE_DIR / "outputs"
 GRAPH_OUTPUT_DIR = OUTPUTS_DIR / "graph"
 LLM_OUTPUT_DIR = OUTPUTS_DIR / "llm"
 FINAL_OUTPUT_DIR = OUTPUTS_DIR / "final"
+PHASE2_OUTPUT_DIR = OUTPUTS_DIR / "phase2"
+
+MODELS_DIR = BASE_DIR / "models"
+PHASE2_MODELS_DIR = MODELS_DIR / "phase2"
+GRAPH_ENSEMBLE_DIR = PHASE2_MODELS_DIR / "graph_ensemble"
+SEMANTIC_ENSEMBLE_DIR = PHASE2_MODELS_DIR / "semantic_ensemble"
+
+# Phase 2 Module 1 Artifacts
+PHASE1_SCORES_CSV = DATA_DIR / "phase1_scores.csv"
+SCORE_NORMALIZER_PATH = PHASE2_MODELS_DIR / "score_normalizer.json"
+PHASE1_SCORE_COLUMNS = ["S_AG", "S_CC", "S_AMP", "S_WC"]
+SCORE_KEY_MAPPING = {
+    "author_group_score": "S_AG",
+    "citation_circle_score": "S_CC",
+    "amplification_score": "S_AMP",
+    "weak_citation_score": "S_WC",
+}
 
 # Ensure all directories exist
 for directory in [
@@ -24,6 +41,10 @@ for directory in [
     GRAPH_OUTPUT_DIR,
     LLM_OUTPUT_DIR,
     FINAL_OUTPUT_DIR,
+    PHASE2_OUTPUT_DIR,
+    PHASE2_MODELS_DIR,
+    GRAPH_ENSEMBLE_DIR,
+    SEMANTIC_ENSEMBLE_DIR,
 ]:
     directory.mkdir(parents=True, exist_ok=True)
 

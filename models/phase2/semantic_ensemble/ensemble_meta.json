@@ -1,0 +1,46 @@
+{
+  "model_type": "SemanticRiskMLP_DeepEnsemble",
+  "input_dim": 3,
+  "num_members": 5,
+  "pos_weight": 15.22917,
+  "epochs": 80,
+  "train_size": 3116,
+  "test_size": 780,
+  "members": [
+    {
+      "member_id": 0,
+      "seed": 200,
+      "checkpoint": "member_0.pt",
+      "test_roc_auc": 1.0,
+      "test_f1": 1.0
+    },
+    {
+      "member_id": 1,
+      "seed": 241,
+      "checkpoint": "member_1.pt",
+      "test_roc_auc": 1.0,
+      "test_f1": 1.0
+    },
+    {
+      "member_id": 2,
+      "seed": 282,
+      "checkpoint": "member_2.pt",
+      "test_roc_auc": 1.0,
+      "test_f1": 1.0
+    },
+    {
+      "member_id": 3,
+      "seed": 323,
+      "checkpoint": "member_3.pt",
+      "test_roc_auc": 1.0,
+      "test_f1": 1.0
+    },
+    {
+      "member_id": 4,
+      "seed": 364,
+      "checkpoint": "member_4.pt",
+      "test_roc_auc": 1.0,
+      "test_f1": 1.0
+    }
+  ]
+}

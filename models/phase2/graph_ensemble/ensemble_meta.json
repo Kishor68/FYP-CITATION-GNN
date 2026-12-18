@@ -1,0 +1,46 @@
+{
+  "model_type": "CitationMLP_DeepEnsemble",
+  "input_dim": 71,
+  "num_members": 5,
+  "pos_weight": 42.0,
+  "epochs": 90,
+  "train_size": 3096,
+  "test_size": 774,
+  "members": [
+    {
+      "member_id": 0,
+      "seed": 100,
+      "checkpoint": "member_0.pt",
+      "test_roc_auc": 0.9665,
+      "test_f1": 0.1053
+    },
+    {
+      "member_id": 1,
+      "seed": 137,
+      "checkpoint": "member_1.pt",
+      "test_roc_auc": 0.9694,
+      "test_f1": 0.1053
+    },
+    {
+      "member_id": 2,
+      "seed": 174,
+      "checkpoint": "member_2.pt",
+      "test_roc_auc": 0.9613,
+      "test_f1": 0.0
+    },
+    {
+      "member_id": 3,
+      "seed": 211,
+      "checkpoint": "member_3.pt",
+      "test_roc_auc": 0.9723,
+      "test_f1": 0.1053
+    },
+    {
+      "member_id": 4,
+      "seed": 248,
+      "checkpoint": "member_4.pt",
+      "test_roc_auc": 0.9519,
+      "test_f1": 0.0
+    }
+  ]
+}
