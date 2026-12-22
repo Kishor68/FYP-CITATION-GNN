@@ -374,7 +374,13 @@ class UncertaintyEnsembleManager:
                 ckpt = self.graph_dir / m_info["checkpoint"]
                 if ckpt.exists():
                     m = CitationMLP(input_dim=71).to(self.device)
-                    m.load_state_dict(torch.load(ckpt, map_location=self.device))
+                    m.load_state_dict(
+                        torch.load(
+                            ckpt,
+                            map_location=self.device,
+                            weights_only=True,
+                        )
+                    )
                     m.eval()
                     self.graph_models.append(m)
 
@@ -388,7 +394,13 @@ class UncertaintyEnsembleManager:
                 ckpt = self.semantic_dir / m_info["checkpoint"]
                 if ckpt.exists():
                     m = SemanticRiskMLP(input_dim=3, dropout_p=0.2).to(self.device)
-                    m.load_state_dict(torch.load(ckpt, map_location=self.device))
+                    m.load_state_dict(
+                        torch.load(
+                            ckpt,
+                            map_location=self.device,
+                            weights_only=True,
+                        )
+                    )
                     m.eval()
                     self.semantic_models.append(m)
 

@@ -1,5 +1,6 @@
 import sys
 import time
+import json
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
 
@@ -16,6 +17,8 @@ from src.models.graph_module import analyze_graph_suspicion
 from src.models.semantic_module import analyze_semantic_suspicion
 from src.integration.fusion import fuse_citation_evidence
 from src.phase2.normalizer import get_fitted_normalizer
+from src.phase2.normalizer import PercentileScoreNormalizer
+from src.phase2.adaptive_weight_learning import load_learned_weights
 from src.phase2.confidence import ConfidenceEstimator
 from src.utils.json_helpers import save_json
 from src.config import (
@@ -24,6 +27,8 @@ from src.config import (
     FINAL_OUTPUT_DIR,
     DEFAULT_ALPHA,
     DEFAULT_BETA,
+    ADAPTIVE_WEIGHT_CHECKPOINT_PATH,
+    ADAPTIVE_WEIGHT_NORMALIZER_PATH,
 )
 
 
@@ -35,7 +40,23 @@ class AnalysisPipeline:
         self.beta = beta
         self.matcher = ReferenceMatcher()
         self.normalizer = get_fitted_normalizer()
+        self.adaptive_normalizer = self._load_adaptive_normalizer()
+        self.adaptive_weights = self._load_adaptive_weights()
         self.confidence_estimator = ConfidenceEstimator()
+
+    @staticmethod
+    def _load_adaptive_normalizer() -> Optional[PercentileScoreNormalizer]:
+        try:
+            return PercentileScoreNormalizer.load(ADAPTIVE_WEIGHT_NORMALIZER_PATH)
+        except (FileNotFoundError, KeyError, ValueError, json.JSONDecodeError):
+            return None
+
+    @staticmethod
+    def _load_adaptive_weights() -> Optional[Dict[str, float]]:
+        try:
+            return load_learned_weights(ADAPTIVE_WEIGHT_CHECKPOINT_PATH)
+        except (FileNotFoundError, KeyError, ValueError):
+            return None
 
     def run_pipeline(
         self,
@@ -111,6 +132,8 @@ class AnalysisPipeline:
                 self.beta,
                 normalizer=self.normalizer,
                 confidence_info=conf_info,
+                adaptive_normalizer=self.adaptive_normalizer,
+                adaptive_weights=self.adaptive_weights,
             )
             final_citations.append(fused_rec)
 
@@ -124,6 +147,16 @@ class AnalysisPipeline:
 
         valid_confs = [c["overall_confidence"] for c in final_citations if isinstance(c.get("overall_confidence"), (float, int))]
         avg_confidence = round(sum(valid_confs) / len(valid_confs), 3) if valid_confs else 0.0
+        valid_fusion = [
+            c["fusion_score"]
+            for c in final_citations
+            if isinstance(c.get("fusion_score"), (float, int))
+        ]
+        avg_fusion_score = (
+            round(sum(valid_fusion) / len(valid_fusion), 4)
+            if valid_fusion
+            else None
+        )
 
         # Print terminal logging for backend verification
         print("\n" + "=" * 80)
@@ -149,6 +182,16 @@ class AnalysisPipeline:
                 f"{k}={norm[k]:.3f}" if isinstance(norm.get(k), (float, int)) else f"{k}=N/A"
                 for k in ("S_AG_norm", "S_CC_norm", "S_AMP_norm", "S_WC_norm")
             )
+            adaptive_norm = c.get("adaptive_normalized_scores") or {}
+            adaptive_norm_str = ", ".join(
+                f"{k}={adaptive_norm[k]:.3f}" if isinstance(adaptive_norm.get(k), (float, int)) else f"{k}=N/A"
+                for k in ("S_WC_norm", "S_AMP_norm", "S_AG_norm", "S_CC_norm")
+            )
+            fusion_score_str = (
+                f"{c['fusion_score']:.4f}"
+                if isinstance(c.get("fusion_score"), (float, int))
+                else "N/A"
+            )
 
             print(f"[+] Citation ID: {c['citation_id']}")
             print(f"   Matched Title         : {c['matched_title'] or 'Unmatched'}")
@@ -160,6 +203,8 @@ class AnalysisPipeline:
             print(f"   Amplification Score   : {amp_str}  (Person 1 GNN)")
             print(f"   Graph Score           : {g_str}  (Person 1 GNN)")
             print(f"   Normalized (ECDF)     : {norm_str}")
+            print(f"   Adaptive Normalized   : {adaptive_norm_str}")
+            print(f"   AWLM Fusion Score     : {fusion_score_str}")
             print(f"   Overall Confidence    : {conf_str}")
             print(f"   -> Fused Risk Score   : {risk_str}")
             print("-" * 80)
@@ -170,6 +215,7 @@ class AnalysisPipeline:
         print(f"  Average Semantic Score    : {avg_semantic:.4f}")
         print(f"  Average Confidence        : {avg_confidence:.4f}")
         print(f"  Average Fused Risk Score  : {avg_risk:.4f}")
+        print(f"  Average AWLM Fusion Score : {avg_fusion_score if avg_fusion_score is not None else 'N/A'}")
         print("=" * 80 + "\n")
 
         pipeline_result = {
@@ -183,8 +229,10 @@ class AnalysisPipeline:
                 "avg_risk_score": avg_risk,
                 "avg_semantic_score": avg_semantic,
                 "avg_confidence": avg_confidence,
+                "avg_adaptive_risk_score": avg_fusion_score,
             },
             "fusion_weights": {"alpha": self.alpha, "beta": self.beta},
+            "adaptive_weights": self.adaptive_weights,
             "citations": final_citations,
         }
 

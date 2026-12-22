@@ -1,0 +1,56 @@
+{
+  "model_type": "GlobalAdaptiveWeightLearner",
+  "feature_order": [
+    "S_WC",
+    "S_AMP",
+    "S_AG",
+    "S_CC"
+  ],
+  "weight_names": [
+    "semantic",
+    "amplification",
+    "author_group",
+    "citation_circle"
+  ],
+  "weights": {
+    "semantic": 0.5338998436927795,
+    "amplification": 0.08811870217323303,
+    "author_group": 0.09954610466957092,
+    "citation_circle": 0.2784353792667389
+  },
+  "label_definition": "normal vs controlled synthetic structural anomalies",
+  "source_filter": "graphcode_openalex",
+  "data_rows": 3870,
+  "class_counts": {
+    "normal": 3780,
+    "synthetic_anomaly": 90
+  },
+  "split_sizes": {
+    "train": 2322,
+    "validation": 775,
+    "test": 773
+  },
+  "split_group": "citing_id",
+  "best_epoch": 33,
+  "pos_weight": 42.0,
+  "validation_metrics": {
+    "threshold": 0.6499999999999999,
+    "accuracy": 0.9729032258064516,
+    "precision": 0.36363636363636365,
+    "recall": 0.2222222222222222,
+    "f1": 0.27586206896551724,
+    "roc_auc": 0.7108469103185087,
+    "pr_auc": 0.11044494581078407
+  },
+  "test_metrics": {
+    "threshold": 0.6499999999999999,
+    "accuracy": 0.9767141009055628,
+    "precision": 0.5,
+    "recall": 0.16666666666666666,
+    "f1": 0.25,
+    "roc_auc": 0.7335540838852097,
+    "pr_auc": 0.13758717007363075
+  },
+  "normalizer_file": "adaptive_weight_score_normalizer.json",
+  "warning": "Experimental weights trained on controlled synthetic structural labels; not validated for real-world citation misconduct or a unified weak+structural target."
+}

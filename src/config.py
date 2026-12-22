@@ -25,6 +25,8 @@ SEMANTIC_ENSEMBLE_DIR = PHASE2_MODELS_DIR / "semantic_ensemble"
 # Phase 2 Module 1 Artifacts
 PHASE1_SCORES_CSV = DATA_DIR / "phase1_scores.csv"
 SCORE_NORMALIZER_PATH = PHASE2_MODELS_DIR / "score_normalizer.json"
+ADAPTIVE_WEIGHT_CHECKPOINT_PATH = PHASE2_MODELS_DIR / "adaptive_weights.pt"
+ADAPTIVE_WEIGHT_NORMALIZER_PATH = PHASE2_MODELS_DIR / "adaptive_weight_score_normalizer.json"
 PHASE1_SCORE_COLUMNS = ["S_AG", "S_CC", "S_AMP", "S_WC"]
 SCORE_KEY_MAPPING = {
     "author_group_score": "S_AG",

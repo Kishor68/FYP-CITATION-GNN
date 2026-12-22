@@ -3,13 +3,101 @@ import json
 from pathlib import Path
 from src.retrieval.paper_lookup import normalize_title, parse_reference_fields
 from src.retrieval.extract_references import split_references, isolate_bibliography
-from src.integration.fusion import calculate_fused_risk, fuse_citation_evidence
+from src.integration.fusion import (
+    calculate_fused_risk,
+    calculate_adaptive_risk,
+    fuse_citation_evidence,
+    compute_fusion_score,
+)
 from src.config import get_classification_label
 from src.models.graph_module import analyze_graph_suspicion
 from src.models.semantic_module import analyze_semantic_suspicion
 from src.utils.json_helpers import validate_final_record
 
 class TestPipelineComponents(unittest.TestCase):
+    def test_compute_fusion_score_illustrative_case(self):
+        scores = {
+            "S_WC_norm": 0.80,
+            "S_AMP_norm": 0.60,
+            "S_AG_norm": 0.40,
+            "S_CC_norm": 0.70,
+        }
+        weights = {
+            "semantic": 0.5339,
+            "amplification": 0.0881,
+            "author_group": 0.0995,
+            "citation_circle": 0.2784,
+        }
+        result = compute_fusion_score(scores, weights)
+        self.assertAlmostEqual(result["fusion_score"], 0.7147, places=3)
+        self.assertEqual(result["available_scores"], [
+            "S_WC_norm",
+            "S_AMP_norm",
+            "S_AG_norm",
+            "S_CC_norm",
+        ])
+
+    def test_compute_fusion_score_missing_values(self):
+        scores = {
+            "S_WC_norm": 0.80,
+            "S_AMP_norm": None,
+            "S_AG_norm": 0.40,
+            "S_CC_norm": None,
+        }
+        weights = {
+            "semantic": 0.5339,
+            "amplification": 0.0881,
+            "author_group": 0.0995,
+            "citation_circle": 0.2784,
+        }
+        result = compute_fusion_score(scores, weights)
+        available_total = sum(result["renormalized_weights"].values())
+        self.assertAlmostEqual(result["renormalized_weights"]["semantic"], 0.8428, places=3)
+        self.assertAlmostEqual(result["fusion_score"], 0.7371, places=3)
+        self.assertAlmostEqual(available_total, 1.0, places=9)
+        self.assertEqual(result["missing_scores"], ["S_AMP_norm", "S_CC_norm"])
+
+    def test_compute_fusion_score_all_missing(self):
+        result = compute_fusion_score(
+            {"S_WC_norm": None, "S_AMP_norm": None,
+             "S_AG_norm": None, "S_CC_norm": None},
+            {
+                "semantic": 0.25,
+                "amplification": 0.25,
+                "author_group": 0.25,
+                "citation_circle": 0.25,
+            },
+        )
+        self.assertIsNone(result["fusion_score"])
+        self.assertEqual(len(result["missing_scores"]), 4)
+
+    def test_compute_fusion_score_rejects_invalid_values(self):
+        weights = {
+            "semantic": 0.25,
+            "amplification": 0.25,
+            "author_group": 0.25,
+            "citation_circle": 0.25,
+        }
+        for invalid in (-0.1, 1.1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                compute_fusion_score({"S_WC_norm": invalid}, weights)
+
+    def test_adaptive_risk_calculation(self):
+        normalized = {
+            "S_WC_norm": 0.8,
+            "S_AMP_norm": 0.2,
+            "S_AG_norm": 0.4,
+            "S_CC_norm": 0.6,
+        }
+        weights = {
+            "semantic": 0.50,
+            "amplification": 0.10,
+            "author_group": 0.20,
+            "citation_circle": 0.20,
+        }
+        score = calculate_adaptive_risk(normalized, weights)
+        self.assertEqual(score, 0.62)
+
 
     def test_normalize_title(self):
         title = "Graph Neural Networks: A Review (2020)!"

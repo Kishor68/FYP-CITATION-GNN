@@ -224,7 +224,11 @@ class GraphManager:
 
             self.citation_mlp = CitationMLP(input_dim=71).to(self.device)
             if checkpoint_path.exists():
-                state_dict = torch.load(checkpoint_path, map_location=self.device)
+                state_dict = torch.load(
+                    checkpoint_path,
+                    map_location=self.device,
+                    weights_only=True,
+                )
                 self.citation_mlp.load_state_dict(state_dict)
                 print(f"[GraphManager] Loaded trained CitationMLP checkpoint from {checkpoint_path}")
             else:

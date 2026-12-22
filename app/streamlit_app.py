@@ -641,6 +641,13 @@ elif page == "Analysis Overview & Results":
         with col_hdr2:
             st.markdown(f"### **Paper**: *{res['paper_title']}*")
             st.caption(f"Fused Weights: alpha={res['fusion_weights']['alpha']}, beta={res['fusion_weights']['beta']}")
+            adaptive_weights = res.get("adaptive_weights")
+            if isinstance(adaptive_weights, dict):
+                weight_text = ", ".join(
+                    f"{name}={value:.3f}"
+                    for name, value in adaptive_weights.items()
+                )
+                st.caption(f"Adaptive Learned Weights: {weight_text}")
         with col_trav2:
             st.button("View Paper Profile", use_container_width=True, on_click=navigate_to, args=("Paper Profile",))
         
@@ -651,7 +658,11 @@ elif page == "Analysis Overview & Results":
         c3.metric("Average Semantic Score", f"{metrics.get('avg_semantic_score', 0.0):.2f}")
         avg_conf_val = metrics.get("avg_confidence")
         c4.metric("Average Confidence", f"{avg_conf_val:.2f}" if isinstance(avg_conf_val, (float, int)) else "N/A")
-        c5.metric("Average Risk Score", "NC")
+        avg_adaptive = metrics.get("avg_adaptive_risk_score")
+        c5.metric(
+            "Average Adaptive Risk",
+            f"{avg_adaptive:.2f}" if isinstance(avg_adaptive, (float, int)) else "N/A",
+        )
         
         st.divider()
         
@@ -686,7 +697,17 @@ elif page == "Analysis Overview & Results":
             
         # Apply Sorting
         if sort_by == "Fused Risk Score (High -> Low)":
-            filtered = sorted(filtered, key=lambda x: x["integrity_risk_score"], reverse=True)
+            filtered = sorted(
+                filtered,
+                key=lambda x: (
+                    x.get("fusion_score")
+                    if isinstance(x.get("fusion_score"), (float, int))
+                    else x.get("adaptive_risk_score")
+                    if isinstance(x.get("adaptive_risk_score"), (float, int))
+                    else x["integrity_risk_score"]
+                ),
+                reverse=True,
+            )
         elif sort_by == "Semantic Score (High -> Low)":
             filtered = sorted(filtered, key=lambda x: (x.get("semantic_score") is not None, x.get("semantic_score") if x.get("semantic_score") is not None else -1.0), reverse=True)
         elif sort_by == "Confidence (Low -> High)":
@@ -720,7 +741,11 @@ elif page == "Analysis Overview & Results":
 
             table_rows.append({
                 "Citation ID": c["citation_id"],
-                "Fused Risk": "NC",
+                "Fused Risk": (
+                    f"{c['fusion_score']:.3f}"
+                    if isinstance(c.get("fusion_score"), (float, int))
+                    else "N/A"
+                ),
                 "Confidence": conf_display,
                 "Semantic Score": sem_display,
                 "Author Group Score": ag_display,
@@ -827,6 +852,21 @@ elif page == "Citation Evidence Detail":
             
             # Clean Citation ID Header
             st.markdown(f"## Citation ID: **{record['citation_id']}**")
+
+            adaptive_risk = record.get("fusion_score")
+            if not isinstance(adaptive_risk, (float, int)):
+                adaptive_risk = record.get("adaptive_risk_score")
+            adaptive_weights = record.get("adaptive_weights")
+            if isinstance(adaptive_risk, (float, int)):
+                st.metric("Adaptive AWLM Risk Score", f"{adaptive_risk:.4f}")
+            if isinstance(adaptive_weights, dict):
+                st.caption(
+                    "Adaptive learned weights: "
+                    + ", ".join(
+                        f"{name}={value:.4f}"
+                        for name, value in adaptive_weights.items()
+                    )
+                )
             
             # Partitioned Sub-Scores Breakdown
             st.divider()
